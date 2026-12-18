@@ -1,22 +1,103 @@
-# Portal de nómina para empleados
+# NominaCloud — Portal de Nómina para Empleados
 
-Monorepo de un portal donde Recursos Humanos administra períodos y volantes
-PDF externos, y cada empleado consulta únicamente sus propios documentos. El
-proyecto no calcula nómina: no incluye `PayrollRun`, impuestos, deducciones ni
-prorrateos.
+[![CI](https://github.com/xxtedskccxx/nomina-cloud/actions/workflows/ci.yml/badge.svg)](https://github.com/xxtedskccxx/nomina-cloud/actions/workflows/ci.yml)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
+![NestJS](https://img.shields.io/badge/NestJS-API-E0234E?logo=nestjs&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
+![Prisma](https://img.shields.io/badge/Prisma-7-2D3748?logo=prisma&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Multi--Stage-2496ED?logo=docker&logoColor=white)
+![Playwright](https://img.shields.io/badge/Playwright-E2E-2EAD33?logo=playwright&logoColor=white)
 
-## Arquitectura
+Monorepo full-stack donde **Recursos Humanos** administra períodos, empleados y
+volantes de pago en PDF, y cada **empleado** consulta y descarga únicamente sus
+propios documentos mediante **streaming privado autenticado**.
 
-- `apps/web`: Next.js 16 con portal de empleado y workspace de RR. HH.
-- `apps/api`: NestJS, Better Auth, REST/OpenAPI, auditoría y publicación.
-- `packages/database`: Prisma 7 y PostgreSQL.
-- `packages/config`: validación Zod de configuración, incluida producción.
-- `packages/contracts` y `packages/validation`: contratos y validaciones compartidas.
-- `docs/architecture/overview.md`: decisiones de arquitectura existentes.
+> **Alcance intencional:** El sistema gestiona publicación, trazabilidad y
+> acceso seguro a volantes PDF externos. No calcula nómina (`PayrollRun`,
+> impuestos, deducciones ni prorrateos).
+
+## Aspectos técnicos destacados
+
+- **Seguridad por diseño:** Autenticación con Better Auth, CORS estricto por
+  origen (`WEB_URL`), cookies seguras en producción y validación de propiedad
+  (`session.user.id -> Employee.userId -> Payslip.employeeId`) en cada descarga.
+- **Almacenamiento desacoplado (`FileStorage`):** Intercambiable entre disco
+  local y buckets privados S3-compatible (**AWS S3 / Cloudflare R2**) mediante
+  AWS SDK v3, usando keys UUID opacas sin exponer URLs públicas.
+- **Contratos y validación end-to-end:** Paquetes compartidos con **Zod**
+  (`@payroll/config`, `@payroll/contracts`, `@payroll/validation`) y API REST
+  documentada con **OpenAPI / Swagger**.
+- **Calidad y CI/CD:** Pipeline en GitHub Actions con PostgreSQL 16, tests
+  unitarios + cobertura, tests de integración reales, auditoría de dependencias
+  y pruebas **E2E con Playwright** (desktop y móvil).
+
+## Arquitectura del sistema
+
+```mermaid
+flowchart LR
+  subgraph Client["Cliente (Next.js 16)"]
+    HR["Workspace RR. HH."]
+    EMP["Portal de Empleado"]
+  end
+
+  subgraph API["Backend (NestJS + OpenAPI)"]
+    AUTH["Better Auth + RBAC"]
+    CORE["Módulos de Dominio\n(Employees, Periods, Payslips, Audit)"]
+    STORE["Frontera FileStorage"]
+  end
+
+  subgraph Infra["Persistencia y Storage"]
+    PG[("PostgreSQL 16\n(Prisma 7)")]
+    LOCAL["LocalFileStorage\n(Desarrollo)"]
+    S3["S3FileStorage\n(AWS S3 / Cloudflare R2)"]
+  end
+
+  HR & EMP -->|"HTTPS + Cookies seguras"| AUTH
+  AUTH --> CORE
+  CORE --> PG
+  CORE --> STORE
+  STORE --> LOCAL
+  STORE --> S3
+```
+
+### Flujo de descarga privada de volantes (PDF Streaming)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor E as Empleado
+  participant W as Next.js Web
+  participant A as NestJS API
+  participant DB as PostgreSQL (Prisma)
+  participant S as Private Storage (Local / S3)
+
+  E->>W: Solicita descargar volante PDF
+  W->>A: GET /api/payslips/:id/download (Cookie de sesión)
+  A->>DB: Valida sesión -> Employee.userId -> Payslip.employeeId
+  alt No autorizado o no es propietario
+    A-->>W: 401 / 403 Forbidden
+  else Propietario verificado
+    A->>S: Obtiene stream por key UUID interna
+    S-->>A: ReadableStream (PDF privado)
+    A->>DB: Registra evento en auditoría
+    A-->>E: Stream PDF (sin exponer URL del bucket)
+  end
+```
+
+## Estructura del monorepo
+
+| Paquete / App                                | Responsabilidad                                                                                                                                                                                                      |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/web`                                   | Interfaz **Next.js 16** con portal de empleado y workspace de RR. HH.                                                                                                                                                |
+| `apps/api`                                   | API **NestJS** con Better Auth, OpenAPI/Swagger, módulos de dominio (`employees`, `departments`, `positions`, `employments`, `compensations`, `payroll-periods`, `payslips`, `notifications`, `health`) y auditoría. |
+| `packages/database`                          | Esquema **Prisma 7**, migraciones y seed idempotente para PostgreSQL.                                                                                                                                                |
+| `packages/config`                            | Validación estricta de variables de entorno con **Zod** (falla rápido en producción).                                                                                                                                |
+| `packages/contracts` & `packages/validation` | Tipos, DTOs y esquemas Zod compartidos entre API y Web.                                                                                                                                                              |
+| `docs/architecture/overview.md`              | Decisiones de arquitectura registradas.                                                                                                                                                                              |
 
 Los servicios de negocio dependen de la frontera `FileStorage`, no de
-filesystem ni de SDKs de proveedores. La implementación se selecciona en el
-módulo de storage:
+filesystem ni de SDKs de proveedores:
 
 ```text
 Payslips -> FileStorage -> LocalFileStorage | S3FileStorage

@@ -45,3 +45,13 @@ Thumbs.db
 
 # Credenciales de prueba locales (no subir)
 CREDENCIALES-PRUEBA.md
+
+# Local personal workspace files (not part of nomina-cloud)
+Curriculum_*.html
+Curriculum_*.pdf
+cv_server.py
+cv_estado.json
+Sunevo-Video-Studio/
+Tareas_FacturaRD/
+canal-shorts/
+sunevo_reel_pedidos/
